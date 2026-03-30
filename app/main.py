@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+import json
 
 from openai import OpenAI
 
@@ -46,7 +47,7 @@ def main():
     if chat.choices[0].message.content:
         print(chat.choices[0].message.content)
 
-     for tc in chat.choices[0].message.tool_calls or []:
+    for tc in chat.choices[0].message.tool_calls or []:
         args = json.loads(tc.function.arguments)
         if tc.function.name == "Read":
             with open(args["file_path"]) as f:
