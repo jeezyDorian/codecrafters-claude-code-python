@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import subprocess
 
 from openai import OpenAI
 
@@ -46,6 +47,23 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "Bash",
+            "description": "Execute a shell command",
+            "parameters": {
+                "type": "object",
+                "required": ["command"],
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "The command to execute",
+                    }
+                },
+            },
+        },
+    },
 ]
 
 
@@ -54,14 +72,30 @@ def execute_tool(tool_call):
     arguments = json.loads(tool_call.function.arguments)
 
     if function_name == "read":
-        with open(arguments["file_path"], "r", encoding="utf-8") as f:
+        file_path = arguments["file_path"]
+
+        with open(file_path, "r", encoding="utf-8") as f:
             return f.read()
 
-    if function_name == "write":
-        with open(arguments["file_path"], "w", encoding="utf-8") as f:
-            f.write(arguments["content"])
+    elif function_name == "write":
+        file_path = arguments["file_path"]
+        content = arguments["content"]
 
-        return f"Successfully wrote to {arguments['file_path']}"
+        with open(file_path, "w", encoding="utf-8") as f:
+            f.write(content)
+
+        return f"Successfully wrote to {file_path}"
+
+    elif function_name == "bash":
+        command = arguments["command"]
+
+        result = subprocess.run(command, shell=True, capture_output=True, text=True)
+
+        output = result.stdout
+        if result.stderr:
+            output += result.stderr
+
+        return output
 
     raise RuntimeError(f"Unknown tool: {function_name}")
 
@@ -70,6 +104,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("-p", required=True)
     args = parser.parse_args()
+
+    if not API_KEY:
+        raise RuntimeError("OPENROUTER_API_KEY is not set")
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
@@ -80,13 +117,20 @@ def main():
             model="anthropic/claude-haiku-4.5", messages=messages, tools=TOOLS
         )
 
+        if not response.choices:
+            raise RuntimeError("No choices in response")
+
         message = response.choices[0].message
+
+        # Add assistant response to conversation history
         messages.append(message)
 
+        # If no tool calls, print final response and exit
         if not getattr(message, "tool_calls", None):
             print(message.content)
             return
 
+        # Execute all requested tool calls
         for tool_call in message.tool_calls:
             result = execute_tool(tool_call)
 
